@@ -653,4 +653,37 @@ register_raid_manager(bot, GUILD_ID, RAID_CHANNEL_ID, SETUP_CHANNEL_ID)
 bot.setup_hook = setup_hook
 if not TOKEN or TOKEN == 'replace_with_your_bot_token':
     raise RuntimeError('Set DISCORD_TOKEN in .env')
+# Optional private roster endpoint; no public domain required.
+if os.environ.get("GREED_ROSTER_SECRET"):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+    import socket
+    import hmac
+
+    class RosterHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != "/roster":
+                self.send_error(404)
+                return
+            if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), ("Bearer " + os.environ["GREED_ROSTER_SECRET"]).encode()):
+                self.send_error(403)
+                return
+            try:
+                body = (DATA_DIR / "audit_roster.json").read_bytes()
+            except OSError:
+                self.send_error(503)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    class PrivateServer(ThreadingHTTPServer):
+        address_family = socket.AF_INET6
+
+    server = PrivateServer(("::", int(os.environ.get("GREED_ROSTER_PORT", "8766"))), RosterHandler)
+    Thread(target=server.serve_forever, daemon=True).start()
+
 bot.run(TOKEN, log_handler=None)
