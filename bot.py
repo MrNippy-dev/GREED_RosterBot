@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 from collections import defaultdict
 from pathlib import Path
 
@@ -10,10 +11,18 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 from dotenv import load_dotenv
-from raid_manager import register as register_raid_manager, register_views as register_raid_views, ensure_control as ensure_raid_control
 
 BASE = Path(__file__).resolve().parent
 load_dotenv(BASE / '.env')
+DATA_DIR = Path(os.environ.get('GREED_DATA_DIR') or BASE).resolve()
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+# Seed defaults only once; never overwrite persistent data.
+for filename in ('config.json', 'roster_state.json', 'raid_players.json', 'audit_roster.json'):
+    source, target = BASE / filename, DATA_DIR / filename
+    if source != target and source.is_file() and not target.exists():
+        shutil.copyfile(source, target)
+from raid_manager import register as register_raid_manager, register_views as register_raid_views, ensure_control as ensure_raid_control
+
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
 log = logging.getLogger('greed-roster')
 
@@ -30,8 +39,8 @@ GUILD_ID = required_int('GUILD_ID')
 CHANNEL_ID = required_int('ROSTER_CHANNEL_ID')
 RAID_CHANNEL_ID = int(os.environ.get('RAID_ROSTER_CHANNEL_ID', '1552992208850919465'))
 SETUP_CHANNEL_ID = int(os.environ.get('SETUP_CHANNEL_ID', '1565392826152263680'))
-CONFIG = json.loads((BASE / 'config.json').read_text(encoding='utf-8'))
-STATE_FILE = BASE / 'roster_state.json'
+CONFIG = json.loads((DATA_DIR / 'config.json').read_text(encoding='utf-8'))
+STATE_FILE = DATA_DIR / 'roster_state.json'
 RANKS = list(CONFIG['guild_ranks'])
 COMBAT = list(CONFIG['combat_roles'])
 CLASSES = list(CONFIG['classes'])
@@ -91,7 +100,7 @@ def export_audit_roster(members):
             'role': roles[0] if len(roles) == 1 else None,
         })
     snapshot = {'updated_at': datetime.now(timezone.utc).isoformat(), 'members': rows}
-    path = BASE / 'audit_roster.json'
+    path = DATA_DIR / 'audit_roster.json'
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(snapshot, ensure_ascii=False), encoding='utf-8')
     temporary.replace(path)
@@ -99,9 +108,9 @@ def export_audit_roster(members):
 
 def persist_config():
     """Atomically save mapping changes selected through Discord."""
-    dest = (BASE / 'config.json').with_suffix('.tmp')
+    dest = (DATA_DIR / 'config.json').with_suffix('.tmp')
     dest.write_text(json.dumps(CONFIG, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    dest.replace(BASE / 'config.json')
+    dest.replace(DATA_DIR / 'config.json')
 
 
 def update_config_mapping(section, key, roles):

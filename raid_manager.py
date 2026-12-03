@@ -1,13 +1,16 @@
 """Manually managed raid roster, independent of the guild-role roster."""
 import json
 import logging
+import os
 import time
 from pathlib import Path
 import discord
 from discord import app_commands
 
 log = logging.getLogger("greed-raid-manager")
-FILE = Path(__file__).with_name("raid_players.json")
+DATA_DIR = Path(os.environ.get("GREED_DATA_DIR") or Path(__file__).resolve().parent).resolve()
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+FILE = DATA_DIR / "raid_players.json"
 CLASSES = ("Warrior","Paladin","Hunter","Rogue","Priest","Shaman","Mage","Warlock","Druid")
 ROLES = ("Tank","Healer","DPS")
 TARGET = 30
