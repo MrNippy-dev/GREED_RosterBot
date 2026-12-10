@@ -90,12 +90,13 @@ def export_audit_roster(members):
         if member.bot:
             continue
         ranks = role_matches(member, CONFIG['guild_ranks'])
-        if not ranks:
-            continue
         roles = role_matches(member, CONFIG['combat_roles'])
         rows.append({
             'id': str(member.id),
             'display_name': member.display_name,
+            'username': member.name,
+            'global_name': member.global_name,
+            'nickname': member.nick,
             'rank': ranks[0] if len(ranks) == 1 else None,
             'role': roles[0] if len(roles) == 1 else None,
         })
