@@ -70,3 +70,10 @@ git pull origin main
 ```
 
 Do not run a second instance alongside the old bot.
+
+
+### Raid-Helper announcement bridge
+
+The private roster HTTP service (enabled by the existing `GREED_ROSTER_SECRET`) now also supports `GET /raid-rosters?channel_id=<id>` with the same Bearer authorization as `/roster`. It returns only Raid-Helper composition IDs, the channel/guild identifiers, and connection status. The website supplies the dedicated announcement channel ID; the bot verifies the guild and the raid-rosters channel name, or requires an exact `GREED_RAID_ROSTERS_CHANNEL_ID` override if configured. This is read-only and never posts to Discord.
+
+Ensure the bot has View Channel and Read Message History for the announcement channel and that Message Content Intent is enabled in the bot application's Discord Developer Portal (required to read other bot embeds). No additional bot token is passed to the website. The optional `GREED_RAID_HELPER_AUTHOR_IDS` variable restricts reads to the specified comma-separated Raid-Helper author IDs; by default the standard Raid-Helper bot is used. Keep the existing private endpoint and secret private.

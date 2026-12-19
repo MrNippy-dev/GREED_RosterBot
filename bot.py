@@ -4,6 +4,9 @@ import json
 import logging
 import os
 import shutil
+from datetime import datetime, timezone
+from urllib.parse import urlsplit, parse_qs
+from raid_roster_bridge import channel_allowed, extract_plans, DEFAULT_AUTHOR
 from collections import defaultdict
 from pathlib import Path
 
@@ -306,6 +309,7 @@ intents = discord.Intents.default()
 intents.members = True
 bot = commands.Bot(command_prefix=commands.when_mentioned, intents=intents)
 refresh_task = None
+discord_loop = None
 update_lock = asyncio.Lock()
 
 
@@ -413,6 +417,8 @@ async def on_interaction(interaction: discord.Interaction):
 
 @bot.event
 async def on_ready():
+    global discord_loop
+    discord_loop = asyncio.get_running_loop()
     log.info('Logged in as %s (bot_id=%s guild_id=%s setup_channel=%s)',
              bot.user, bot.user.id, GUILD_ID, SETUP_CHANNEL_ID)
     log.info('Registered persistent views: %s', len(bot.persistent_views))
@@ -654,6 +660,32 @@ register_raid_manager(bot, GUILD_ID, RAID_CHANNEL_ID, SETUP_CHANNEL_ID)
 bot.setup_hook = setup_hook
 if not TOKEN or TOKEN == 'replace_with_your_bot_token':
     raise RuntimeError('Set DISCORD_TOKEN in .env')
+# Read-only bridge: query only Raid-Helper messages through Discord's authenticated
+# history API. No new gateway intent is requested, so a missing Message Content
+# permission cannot stop the existing roster bot from connecting.
+async def raid_roster_plans(channel_id):
+    if not bot.is_ready():
+        return {'plan_ids': [], 'status': 'bot_not_ready'}
+    channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+    if not isinstance(channel, discord.TextChannel) or not channel_allowed(
+            channel.id, channel.name, channel.guild.id, GUILD_ID,
+            os.environ.get('GREED_RAID_ROSTERS_CHANNEL_ID', '').strip()):
+        return {'plan_ids': [], 'status': 'channel_not_allowed'}
+    authors = {a.strip() for a in os.environ.get('GREED_RAID_HELPER_AUTHOR_IDS', DEFAULT_AUTHOR).split(',') if a.strip()}
+    rows = []
+    async for message in channel.history(limit=100):
+        if str(message.author.id) not in authors:
+            continue
+        rows.append({'author': {'id': str(message.author.id)}, 'content': message.content,
+                     'embeds': [e.to_dict() for e in message.embeds],
+                     'components': [c.to_dict() for c in message.components]})
+    result = extract_plans(rows, authors)
+    result['guild_id'] = str(GUILD_ID)
+    result['channel_id'] = str(channel.id)
+    result['checked_at'] = datetime.now(timezone.utc).isoformat()
+    return result
+
+
 # Optional private roster endpoint; no public domain required.
 if os.environ.get("GREED_ROSTER_SECRET"):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -663,17 +695,38 @@ if os.environ.get("GREED_ROSTER_SECRET"):
 
     class RosterHandler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path != "/roster":
+            request = urlsplit(self.path)
+            if request.path not in ("/roster", "/raid-rosters"):
                 self.send_error(404)
                 return
             if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), ("Bearer " + os.environ["GREED_ROSTER_SECRET"]).encode()):
                 self.send_error(403)
                 return
-            try:
-                body = (DATA_DIR / "audit_roster.json").read_bytes()
-            except OSError:
-                self.send_error(503)
-                return
+            if request.path == "/raid-rosters":
+                query = parse_qs(request.query)
+                channel_id = query.get("channel_id", [""])[0]
+                if not (channel_id.isascii() and channel_id.isdigit() and 17 <= len(channel_id) <= 22):
+                    self.send_error(400)
+                    return
+                loop = discord_loop
+                if loop is None or not loop.is_running():
+                    self.send_error(503)
+                    return
+                future = asyncio.run_coroutine_threadsafe(raid_roster_plans(int(channel_id)), loop)
+                try:
+                    result = future.result(timeout=10)
+                except (discord.Forbidden, discord.NotFound):
+                    result = {"plan_ids": [], "status": "channel_unavailable"}
+                except Exception:
+                    future.cancel()
+                    result = {"plan_ids": [], "status": "history_unavailable"}
+                body = json.dumps(result).encode()
+            else:
+                try:
+                    body = (DATA_DIR / "audit_roster.json").read_bytes()
+                except OSError:
+                    self.send_error(503)
+                    return
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")
@@ -688,3 +741,4 @@ if os.environ.get("GREED_ROSTER_SECRET"):
     Thread(target=server.serve_forever, daemon=True).start()
 
 bot.run(TOKEN, log_handler=None)
+
